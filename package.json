@@ -1,0 +1,29 @@
+{
+  "name": "bookly",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bookly: a small room booking product built by an agent software factory (SSDLC, UPT 2026/2027).",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=22.23.5 <23"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "lint": "eslint .",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.js\"",
+    "check:pins": "node scripts/check-pinned-deps.mjs",
+    "check": "npm run lint && npm test && npm run check:pins"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "helmet": "8.3.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.15.0",
+    "globals": "17.14.0",
+    "supertest": "7.3.2"
+  }
+}

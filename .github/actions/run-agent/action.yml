@@ -1,0 +1,94 @@
+name: Run a factory agent
+description: >
+  Runs Claude Code headless with the factory's locked-down settings: a pinned
+  CLI version, a per-run spend limit (--max-budget-usd), an explicit tool
+  allowlist, no MCP servers, no project settings from the checkout, and a
+  PostToolUse hook that logs every tool call for the audit log.
+inputs:
+  agent: { description: "implementer | reviewer | planner", required: true }
+  anthropic-api-key: { description: "API key from the factory workspace", required: true }
+  model: { description: "Model ID", required: true }
+  cli-version: { description: "Exact @anthropic-ai/claude-code version", required: true }
+  system-prompt-file: { description: "Role prompt, appended to the system prompt", required: true }
+  prompt-file: { description: "The task (ticket, diff, wish)", required: true }
+  allowed-tools: { description: "Space-separated tool allowlist", required: true }
+  budget-usd: { description: "Hard spend limit for this run", required: true }
+  json-schema-file: { description: "Optional JSON schema for structured output", required: false, default: "" }
+  working-directory: { description: "Directory the agent works in", required: false, default: "." }
+  ticket: { description: "Ticket number, for the tool log", required: false, default: "" }
+outputs:
+  cost-usd: { description: "Spend of this run", value: "${{ steps.run.outputs.cost }}" }
+  is-error: { description: "true if the agent failed", value: "${{ steps.run.outputs.is_error }}" }
+  result-file: { description: "Path to the final JSON result", value: "${{ steps.run.outputs.result_file }}" }
+  structured-file: { description: "Path to the structured output JSON", value: "${{ steps.run.outputs.structured_file }}" }
+  tools-file: { description: "Path to the tool-call log", value: "${{ steps.run.outputs.tools_file }}" }
+runs:
+  using: composite
+  steps:
+    - name: Install Claude Code (pinned)
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
+      run: |
+        [[ "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::CLAUDE_CODE_VERSION must be an exact version"; exit 1; }
+        npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLI_VERSION}"
+        claude --version
+
+    - name: Run agent
+      id: run
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        MODEL: ${{ inputs.model }}
+        SYSTEM_PROMPT_FILE: ${{ inputs.system-prompt-file }}
+        PROMPT_FILE: ${{ inputs.prompt-file }}
+        ALLOWED_TOOLS: ${{ inputs.allowed-tools }}
+        BUDGET: ${{ inputs.budget-usd }}
+        SCHEMA_FILE: ${{ inputs.json-schema-file }}
+        FACTORY_AGENT: ${{ inputs.agent }}
+        FACTORY_TICKET: ${{ inputs.ticket }}
+        DISABLE_AUTOUPDATER: "1"
+        DISABLE_TELEMETRY: "1"
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      run: |
+        set -uo pipefail
+        # The agent must not be able to change its own guard rails: run it with a
+        # private copy of the harness config, outside the working tree.
+        export FACTORY_DIR="$RUNNER_TEMP/factory-${FACTORY_AGENT}"
+        rm -rf -- "$FACTORY_DIR" && cp -R "$GITHUB_WORKSPACE/factory" "$FACTORY_DIR"
+        export FACTORY_AUDIT_FILE="$RUNNER_TEMP/tools-${FACTORY_AGENT}.jsonl"
+        : > "$FACTORY_AUDIT_FILE"
+        RESULT="$RUNNER_TEMP/result-${FACTORY_AGENT}.json"
+        STRUCT="$RUNNER_TEMP/structured-${FACTORY_AGENT}.json"
+
+        args=(-p "$(cat "$PROMPT_FILE")"
+              --model "$MODEL"
+              --append-system-prompt-file "$SYSTEM_PROMPT_FILE"
+              --settings "$FACTORY_DIR/claude-settings.json"
+              --setting-sources user
+              --strict-mcp-config
+              --allowedTools "$ALLOWED_TOOLS"
+              --max-budget-usd "$BUDGET"
+              --no-session-persistence
+              --output-format json)
+        if [ -n "$SCHEMA_FILE" ]; then args+=(--json-schema "$(cat "$SCHEMA_FILE")"); fi
+
+        echo "agent=$FACTORY_AGENT model=$MODEL budget=\$$BUDGET"
+        claude "${args[@]}" > "$RESULT"
+        code=$?
+
+        cost=$(jq -r '.total_cost_usd // 0' "$RESULT" 2>/dev/null || echo 0)
+        # Note: jq's `//` treats false as missing, so compare explicitly.
+        is_error=$(jq -r 'if .is_error == false then "false" else "true" end' "$RESULT" 2>/dev/null || echo true)
+        echo "result subtype: $(jq -r '.subtype // "none"' "$RESULT" 2>/dev/null)"
+        [ "$code" -ne 0 ] && is_error=true
+        jq '.structured_output // empty' "$RESULT" > "$STRUCT" 2>/dev/null || true
+        # Print the agent's summary, never the raw transcript.
+        echo "----- agent summary -----"; jq -r '.result // .subtype // "no result"' "$RESULT" 2>/dev/null | head -c 6000; echo
+        echo "cost=\$$cost is_error=$is_error tool_calls=$(wc -l < "$FACTORY_AUDIT_FILE")"
+        {
+          echo "cost=$cost"; echo "is_error=$is_error"
+          echo "result_file=$RESULT"; echo "structured_file=$STRUCT"; echo "tools_file=$FACTORY_AUDIT_FILE"
+        } >> "$GITHUB_OUTPUT"
+        exit 0

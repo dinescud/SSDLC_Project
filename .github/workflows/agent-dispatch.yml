@@ -1,0 +1,78 @@
+name: Agent · dispatch
+
+# Feeds queued tickets to the implementer, one at a time, so agent PRs never
+# conflict. No LLM here: plain rules. Runs when a ticket is queued, when a
+# review or merge finishes, and every hour as a fallback.
+on:
+  issues:
+    types: [opened, labeled, closed]
+  pull_request_target:
+    types: [closed]
+  workflow_run:
+    workflows: ["Agent · review", "Agent · implement"]
+    types: [completed]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    if: >-
+      vars.FACTORY_ENABLED == 'true' &&
+      (github.event_name != 'issues' || github.event.action == 'closed' || contains(github.event.issue.labels.*.name, 'queued'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      picked: ${{ steps.pick.outputs.picked }}
+    steps:
+      - name: Factory bot token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-pull-requests: read
+
+      - name: Pick the next ticket
+        id: pick
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          busy=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "agent:in-progress" --json number -q 'length')
+          starting=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label "agent:implement" --json number -q 'length')
+          if [ "$busy" -gt 0 ] || [ "$starting" -gt 0 ]; then
+            echo "An agent is already working ($busy in progress, $starting starting). Nothing to do."; exit 0
+          fi
+          next=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label ticket --label queued \
+                   --json number,createdAt -q 'sort_by(.createdAt) | .[0].number // empty')
+          if [ -z "$next" ]; then echo "Queue empty."; exit 0; fi
+          # The label is added with the bot's token, so it triggers "Agent · implement".
+          gh issue edit "$next" --repo "$GITHUB_REPOSITORY" --remove-label queued --add-label "agent:implement"
+          echo "Dispatched #$next"
+          echo "picked=$next" >> "$GITHUB_OUTPUT"
+
+  audit:
+    needs: dispatch
+    if: needs.dispatch.outputs.picked != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/audit
+        with:
+          agent: dispatcher
+          action: dispatch-ticket
+          outcome: success
+          ticket: ${{ needs.dispatch.outputs.picked }}
+          details: labelled agent:implement

@@ -1,0 +1,142 @@
+name: Agent · plan
+
+# Wish -> tickets.
+# The product owner opens an issue with the `wish` label. The planner agent
+# turns it into small tickets with acceptance criteria and flags the ones that
+# need a threat model. Tickets enter the queue; the dispatcher feeds them to
+# the implementer one at a time.
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: plan-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      vars.FACTORY_ENABLED == 'true' &&
+      github.event.label.name == 'wish' &&
+      github.event.issue.state == 'open'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      WISH: ${{ github.event.issue.number }}
+    outputs:
+      cost: ${{ steps.agent.outputs.cost-usd }}
+      outcome: ${{ steps.create.outputs.outcome || 'failure' }}
+      details: ${{ steps.create.outputs.details }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cost cap
+        id: budget
+        env:
+          MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD }}
+          RUN_BUDGET_USD: ${{ vars.RUN_BUDGET_USD }}
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          node scripts/check-budget.mjs
+
+      - name: Sanitize the wish
+        run: |
+          jq '.issue' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/issue.json"
+          node factory/sanitize-ticket.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/wish.md"
+          { cat "$RUNNER_TEMP/wish.md"; echo; echo "Plan this wish now. Read docs/product/VISION.md and the code under src/ to see what already exists."; } > "$RUNNER_TEMP/prompt.md"
+
+      - name: Planner agent
+        id: agent
+        uses: ./.github/actions/run-agent
+        with:
+          agent: planner
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          model: ${{ vars.PLANNER_MODEL }}
+          cli-version: ${{ vars.CLAUDE_CODE_VERSION }}
+          system-prompt-file: factory/prompts/planner.md
+          prompt-file: ${{ runner.temp }}/prompt.md
+          json-schema-file: factory/schemas/plan.schema.json
+          budget-usd: ${{ steps.budget.outputs.run_budget }}
+          ticket: ${{ github.event.issue.number }}
+          allowed-tools: Read Glob Grep
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.agent.outputs.tools-file != ''
+        with:
+          name: tools-planner
+          path: ${{ steps.agent.outputs.tools-file }}
+
+      - name: Factory bot token
+        id: app
+        if: steps.agent.outputs.is-error != 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+
+      - name: Create the tickets
+        id: create
+        if: steps.agent.outputs.is-error != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PLAN: ${{ steps.agent.outputs.structured-file }}
+        run: |
+          set -euo pipefail
+          n=$(jq '.tickets | length' "$PLAN")
+          created=""
+          for i in $(seq 0 $((n - 1))); do
+            title=$(jq -r ".tickets[$i].title" "$PLAN")
+            tm=$(jq -r ".tickets[$i].needs_threat_model" "$PLAN")
+            {
+              jq -r ".tickets[$i].body" "$PLAN"
+              if [ "$tm" = "true" ]; then
+                echo; echo "## Threat model (STRIDE)"; echo
+                jq -r ".tickets[$i].threat_model // \"(missing: the implementer must write one in docs/threat-models/)\"" "$PLAN"
+              fi
+              echo; echo "---"; echo "Planned by the planner agent from wish #${WISH}. Order: $((i + 1)) of ${n}."
+            } > "$RUNNER_TEMP/t.md"
+            labels="ticket,queued"; [ "$tm" = "true" ] && labels="$labels,needs-threat-model"
+            url=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/t.md" --label "$labels")
+            created="$created #${url##*/}"
+          done
+          rejected=$(jq -r '.rejected // ""' "$PLAN")
+          {
+            echo "The planner agent created these tickets:${created}"
+            [ -n "$rejected" ] && { echo; echo "Not planned: $rejected"; }
+          } > "$RUNNER_TEMP/c.md"
+          gh issue comment "$WISH" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/c.md"
+          echo "outcome=success" >> "$GITHUB_OUTPUT"
+          echo "details=tickets${created}" >> "$GITHUB_OUTPUT"
+
+  audit:
+    needs: plan
+    if: always() && needs.plan.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: tools-planner
+          path: ${{ runner.temp }}/tools
+      - uses: ./.github/actions/audit
+        with:
+          agent: planner
+          action: plan-wish
+          outcome: ${{ needs.plan.outputs.outcome }}
+          ticket: ${{ github.event.issue.number }}
+          cost-usd: ${{ needs.plan.outputs.cost || '0' }}
+          details: ${{ needs.plan.outputs.details }}
+          tools-file: ${{ runner.temp }}/tools/tools-planner.jsonl

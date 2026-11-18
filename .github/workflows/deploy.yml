@@ -1,0 +1,106 @@
+name: Deploy
+
+# A person approves -> production.
+# Every push to main runs CI again, then waits at the `production` environment
+# until a named required reviewer clicks "Approve and deploy" (human decision
+# #1). Only then is the Render deploy hook called; the hook URL is an
+# environment secret, so no other job can read it. The approval itself (who,
+# when, comment) is copied into the audit log.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  deploy:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - name: Trigger the Render deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          set -euo pipefail
+          [ -n "$RENDER_DEPLOY_HOOK_URL" ] || { echo "::error::RENDER_DEPLOY_HOOK_URL is not set on the production environment"; exit 1; }
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL" -o /dev/null
+          echo "Deploy of ${GITHUB_SHA} requested"
+
+      - name: Smoke test - production reports this commit
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 60); do
+            v=$(curl -fsS --max-time 10 "$PRODUCTION_URL/health" 2>/dev/null | jq -r '.version // empty')
+            if [ "$v" = "$GITHUB_SHA" ]; then echo "production is serving $GITHUB_SHA"; exit 0; fi
+            echo "[$i/60] production reports '${v:-unreachable}', waiting for $GITHUB_SHA"; sleep 15
+          done
+          echo "::error::production did not come up on $GITHUB_SHA within 15 minutes"; exit 1
+
+  audit:
+    needs: [ci, deploy]
+    if: always() && needs.ci.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Who approved, and which ticket shipped
+        id: info
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$RUNNER_TEMP/approvals.json" || echo '[]' > "$RUNNER_TEMP/approvals.json"
+          approver=$(jq -r '[.[] | select(.state=="approved")][0].user.login // ""' "$RUNNER_TEMP/approvals.json")
+          rejecter=$(jq -r '[.[] | select(.state=="rejected")][0].user.login // ""' "$RUNNER_TEMP/approvals.json")
+          comment=$(jq -r '[.[] | select(.state=="approved" or .state=="rejected")][0].comment // ""' "$RUNNER_TEMP/approvals.json" | tr '\n' ' ' | head -c 300)
+          ticket=$(git log -1 --format=%B | grep -oE 'Ticket: #[0-9]+' | head -1 | grep -oE '[0-9]+' || true)
+          pr=$(git log -1 --format=%s | grep -oE '\(#[0-9]+\)$' | grep -oE '[0-9]+' || true)
+          { echo "approver=$approver"; echo "rejecter=$rejecter"; echo "comment=$comment"; echo "ticket=$ticket"; echo "pr=$pr"; } >> "$GITHUB_OUTPUT"
+
+      - name: Audit - human decision
+        if: steps.info.outputs.approver != '' || steps.info.outputs.rejecter != ''
+        uses: ./.github/actions/audit
+        with:
+          agent: human
+          actor: ${{ steps.info.outputs.approver || steps.info.outputs.rejecter }}
+          action: ${{ steps.info.outputs.approver != '' && 'approve-deploy' || 'reject-deploy' }}
+          outcome: ${{ steps.info.outputs.approver != '' && 'approved' || 'rejected' }}
+          decision: deploy-to-production
+          ticket: ${{ steps.info.outputs.ticket }}
+          pr: ${{ steps.info.outputs.pr }}
+          details: ${{ steps.info.outputs.comment }}
+
+      - name: Audit - deploy result
+        uses: ./.github/actions/audit
+        with:
+          agent: pipeline
+          actor: github-actions
+          action: deploy-production
+          outcome: ${{ needs.deploy.result }}
+          ticket: ${{ steps.info.outputs.ticket }}
+          pr: ${{ steps.info.outputs.pr }}
+          details: ${{ vars.PRODUCTION_URL }}

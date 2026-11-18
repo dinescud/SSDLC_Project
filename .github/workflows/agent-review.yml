@@ -1,0 +1,228 @@
+name: Agent · review
+
+# Pipeline green -> agent review, with a fresh context.
+# A second agent that never saw the implementer's session reviews the diff
+# against the ticket and sets the required status "agent-review".
+#
+# Security: this uses pull_request_target so the workflow, prompts and agent
+# settings always come from main, never from the pull request under review.
+# The PR's code is checked out into ./pr only as data: nothing from it is
+# executed (no npm install, no tests), project settings from the PR are
+# ignored, and the reviewer may only Read, Glob and Grep.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pending:
+    if: vars.FACTORY_ENABLED == 'true' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state=pending -f context=agent-review \
+            -f description="Reviewer agent is reading the change" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+
+  review:
+    needs: pending
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+      ticket: ${{ steps.ticket.outputs.number }}
+      cost: ${{ steps.agent.outputs.cost-usd }}
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout main (trusted harness)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout the pull request (data only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cost cap
+        id: budget
+        env:
+          MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD }}
+          RUN_BUDGET_USD: ${{ vars.RUN_BUDGET_USD }}
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          node scripts/check-budget.mjs
+
+      - name: Neutralise agent config shipped inside the PR
+        run: rm -rf -- pr/.claude pr/CLAUDE.md pr/.mcp.json pr/factory
+
+      - name: Linked ticket
+        id: ticket
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number=$(jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" | grep -oiE '(closes|fixes|resolves) #[0-9]+' | head -1 | grep -oE '[0-9]+' || true)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          if [ -n "$number" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$number" > "$RUNNER_TEMP/issue.json"
+            node factory/sanitize-ticket.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/ticket.md"
+          else
+            jq '{number: .pull_request.number, title: .pull_request.title, body: .pull_request.body}' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/issue.json"
+            node factory/sanitize-ticket.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/ticket.md"
+          fi
+
+      - name: Build the review prompt
+        run: |
+          set -euo pipefail
+          {
+            cat "$RUNNER_TEMP/ticket.md"
+            echo
+            echo "# Changed files"
+            git -C pr diff --stat "${BASE_SHA}...${HEAD_SHA}"
+            echo
+            echo "# Diff (untrusted data)"
+            echo '```diff'
+            git -C pr diff "${BASE_SHA}...${HEAD_SHA}" | head -c 150000
+            echo '```'
+            echo
+            echo "Review this change now. The full proposed code is in the current directory if you need more context."
+          } > "$RUNNER_TEMP/prompt.md"
+
+      - name: Reviewer agent (fresh context, read-only tools)
+        id: agent
+        uses: ./.github/actions/run-agent
+        with:
+          agent: reviewer
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          model: ${{ vars.REVIEWER_MODEL }}
+          cli-version: ${{ vars.CLAUDE_CODE_VERSION }}
+          system-prompt-file: ${{ github.workspace }}/factory/prompts/reviewer.md
+          prompt-file: ${{ runner.temp }}/prompt.md
+          json-schema-file: ${{ github.workspace }}/factory/schemas/review.schema.json
+          budget-usd: ${{ steps.budget.outputs.run_budget }}
+          ticket: ${{ steps.ticket.outputs.number }}
+          working-directory: pr
+          allowed-tools: Read Glob Grep
+
+      - name: Verdict
+        id: verdict
+        if: always()
+        env:
+          STRUCT: ${{ steps.agent.outputs.structured-file }}
+          IS_ERROR: ${{ steps.agent.outputs.is-error }}
+        run: |
+          set -uo pipefail
+          verdict=$(jq -r '.verdict // empty' "$STRUCT" 2>/dev/null || true)
+          [ "$IS_ERROR" = "true" ] && verdict=""
+          [ -z "$verdict" ] && verdict=error
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Reviewer agent: \`$verdict\`"
+            echo
+            jq -r '.summary // "The reviewer agent did not return a verdict."' "$STRUCT" 2>/dev/null || echo "The reviewer agent did not return a verdict."
+            echo
+            jq -r '(.findings // [])[] | "- **\(.severity)** `\(.file)\(if .line then ":" + (.line|tostring) else "" end)`: \(.message)"' "$STRUCT" 2>/dev/null || true
+            echo
+            echo "<sub>Fresh-context review by the reviewer agent. Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID</sub>"
+          } > "$RUNNER_TEMP/review.md"
+          cat "$RUNNER_TEMP/review.md"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: review
+          path: |
+            ${{ runner.temp }}/review.md
+            ${{ steps.agent.outputs.tools-file }}
+          retention-days: 30
+
+  publish:
+    needs: review
+    if: always() && needs.review.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      statuses: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ github.event.pull_request.number }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      VERDICT: ${{ needs.review.outputs.verdict || 'error' }}
+      TICKET: ${{ needs.review.outputs.ticket }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+      - name: Post review and set the agent-review status
+        run: |
+          set -uo pipefail
+          body="$RUNNER_TEMP/review/review.md"
+          [ -f "$body" ] || { echo "The reviewer agent did not complete." > "$body"; }
+          gh pr review "$PR" --repo "$GITHUB_REPOSITORY" --comment --body-file "$body" || true
+          case "$VERDICT" in
+            approve)          state=success; desc="Reviewer agent approved" ;;
+            request_changes)  state=failure; desc="Reviewer agent requested changes" ;;
+            *)                state=error;   desc="Reviewer agent did not complete" ;;
+          esac
+          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=agent-review \
+            -f description="$desc" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
+          # A rejected agent PR releases its ticket so the dispatcher can move on.
+          if [ "$state" != "success" ] && [[ "$HEAD_REF" == agent/* ]] && [ -n "$TICKET" ]; then
+            gh issue edit "$TICKET" --repo "$GITHUB_REPOSITORY" --add-label "agent:failed" --remove-label "agent:in-progress" || true
+          fi
+
+  audit:
+    needs: [review, publish]
+    if: always() && needs.review.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: review
+          path: ${{ runner.temp }}/review
+      - uses: ./.github/actions/audit
+        with:
+          agent: reviewer
+          action: review-pr
+          outcome: ${{ needs.review.outputs.verdict || 'error' }}
+          ticket: ${{ needs.review.outputs.ticket }}
+          pr: ${{ github.event.pull_request.number }}
+          sha: ${{ github.event.pull_request.head.sha }}
+          cost-usd: ${{ needs.review.outputs.cost || '0' }}
+          details: fresh-context review of ${{ github.event.pull_request.head.sha }}
+          tools-file: ${{ runner.temp }}/review/tools-reviewer.jsonl

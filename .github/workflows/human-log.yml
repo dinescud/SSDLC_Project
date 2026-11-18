@@ -1,0 +1,44 @@
+name: Human log
+
+# Records a human action in the audit log, with the name of the person who ran
+# it (GitHub verifies who triggered a workflow_dispatch). Deploy approvals are
+# recorded automatically by the Deploy workflow; use this for everything else:
+#   gh workflow run human-log.yml -f decision=spend-above-cap -f action="..." [-f ticket=12]
+# scripts/set-budget.sh and scripts/kill-switch.sh call it for you.
+# Deliberately NOT gated by FACTORY_ENABLED: the kill switch must still be logged.
+on:
+  workflow_dispatch:
+    inputs:
+      decision:
+        description: Which of the three human decisions this was (or other)
+        type: choice
+        options: [deploy-to-production, spend-above-cap, destructive-data-change, kill-switch, setup, other]
+        required: true
+      action:
+        description: What you did, in one line
+        type: string
+        required: true
+      ticket:
+        description: Ticket number, if any
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/audit
+        with:
+          agent: human
+          actor: ${{ github.actor }}
+          action: ${{ inputs.decision }}
+          outcome: done
+          decision: ${{ inputs.decision }}
+          ticket: ${{ inputs.ticket }}
+          details: ${{ inputs.action }}

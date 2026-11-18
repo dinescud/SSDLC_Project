@@ -1,0 +1,52 @@
+name: Audit log entry
+description: >
+  Appends one hash-chained entry (who, what, when, ticket, cost) to the
+  append-only audit-log branch. Needs a checkout of main with credentials and
+  `contents: write`. Retries on concurrent writers, so no entry is lost.
+inputs:
+  agent: { description: "implementer | reviewer | planner | dispatcher | watcher | pipeline | human", required: true }
+  action: { description: "What happened, e.g. open-pr, review, plan, deploy", required: true }
+  outcome: { description: "success | failure | cancelled | skipped | approve | request_changes", required: true }
+  ticket: { description: "Issue number the action served", required: false, default: "" }
+  pr: { description: "Pull request number", required: false, default: "" }
+  cost-usd: { description: "API spend of this action", required: false, default: "0" }
+  details: { description: "One line of context", required: false, default: "" }
+  decision: { description: "For humans: deploy-to-production | spend-above-cap | destructive-data-change | kill-switch | other", required: false, default: "" }
+  actor: { description: "GitHub login that performed the action (defaults to the workflow actor)", required: false, default: "" }
+  sha: { description: "Commit the action concerned", required: false, default: "" }
+  tools-file: { description: "JSONL of the agent's tool calls (from the PostToolUse hook)", required: false, default: "" }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        AUDIT_AGENT: ${{ inputs.agent }}
+        AUDIT_ACTION: ${{ inputs.action }}
+        AUDIT_OUTCOME: ${{ inputs.outcome }}
+        AUDIT_TICKET: ${{ inputs.ticket }}
+        AUDIT_PR: ${{ inputs.pr }}
+        AUDIT_COST_USD: ${{ inputs.cost-usd }}
+        AUDIT_DETAILS: ${{ inputs.details }}
+        AUDIT_DECISION: ${{ inputs.decision }}
+        AUDIT_ACTOR: ${{ inputs.actor }}
+        AUDIT_SHA: ${{ inputs.sha }}
+        AUDIT_TOOLS_FILE: ${{ inputs.tools-file }}
+      run: |
+        set -euo pipefail
+        SCRIPT="$GITHUB_WORKSPACE/scripts/audit-append.mjs"
+        export AUDIT_DIR="$RUNNER_TEMP/audit-log-wt"
+        git config --global user.name "factory-audit"
+        git config --global user.email "factory-audit@users.noreply.github.com"
+        for attempt in 1 2 3 4 5 6; do
+          git -C "$GITHUB_WORKSPACE" fetch --no-tags --depth=1 origin audit-log
+          git -C "$GITHUB_WORKSPACE" worktree remove --force "$AUDIT_DIR" 2>/dev/null || true
+          git -C "$GITHUB_WORKSPACE" worktree add --detach "$AUDIT_DIR" FETCH_HEAD >/dev/null
+          node "$SCRIPT"
+          git -C "$AUDIT_DIR" add -A
+          git -C "$AUDIT_DIR" commit -q -m "audit: ${AUDIT_AGENT} ${AUDIT_ACTION} ${AUDIT_OUTCOME} ticket=${AUDIT_TICKET:--} run=${GITHUB_RUN_ID}"
+          if git -C "$AUDIT_DIR" push -q origin HEAD:refs/heads/audit-log; then
+            echo "audit entry written (attempt $attempt)"; exit 0
+          fi
+          echo "audit-log moved on, retrying"; sleep $((attempt * 2))
+        done
+        echo "::error::could not write the audit entry"; exit 1

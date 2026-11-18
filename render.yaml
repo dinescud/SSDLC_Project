@@ -1,0 +1,21 @@
+# Render Blueprint for production. Create the service once from this file
+# (Render dashboard -> New -> Blueprint), then copy its Deploy Hook into the
+# GitHub `production` environment secret RENDER_DEPLOY_HOOK_URL.
+# Auto-deploy is OFF: production only changes when the Deploy workflow calls
+# the hook, which happens after a named person approves (the human gate).
+services:
+  - type: web
+    name: bookly
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.5
+      - key: NODE_ENV
+        value: production

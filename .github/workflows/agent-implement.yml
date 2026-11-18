@@ -1,0 +1,298 @@
+name: Agent · implement
+
+# Ticket -> an agent opens a PR.
+# Triggered when the dispatcher (or a person) adds `agent:implement` to a
+# `ticket` issue. Four jobs, so that no job both runs agent-written code and
+# holds a GitHub write token:
+#   start    - bot token: mark the ticket in progress, flag hidden content
+#   agent    - NO GitHub write token, no git credentials: the agent edits files
+#              and runs the tests; the result leaves the job only as a patch
+#   publish  - fresh runner, bot token: applies the patch (never executes it),
+#              re-checks harness integrity, pushes agent/issue-N, opens the PR,
+#              turns on auto-merge
+#   finish   - bot token: comments the result on the ticket
+# The bot (GitHub App) cannot push to main (ruleset, no bypass), cannot change
+# workflows and cannot read secrets.
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+concurrency:
+  group: implement-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+env:
+  TICKET: ${{ github.event.issue.number }}
+  BRANCH: agent/issue-${{ github.event.issue.number }}
+
+jobs:
+  start:
+    if: >-
+      vars.FACTORY_ENABLED == 'true' &&
+      github.event.label.name == 'agent:implement' &&
+      contains(github.event.issue.labels.*.name, 'ticket') &&
+      github.event.issue.state == 'open'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      hidden: ${{ steps.sanitize.outputs.hidden }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Factory bot token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - name: Mark in progress; flag hidden content in the ticket
+        id: sanitize
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh issue edit "$TICKET" --repo "$GITHUB_REPOSITORY" --add-label "agent:in-progress" --remove-label "agent:implement,agent:failed"
+          jq '.issue' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/issue.json"
+          report=$(node factory/sanitize-ticket.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/ticket.md")
+          echo "$report"
+          hidden=$(echo "$report" | jq -r .hidden)
+          echo "hidden=$hidden" >> "$GITHUB_OUTPUT"
+          if [ "$hidden" = "true" ]; then
+            gh issue edit "$TICKET" --repo "$GITHUB_REPOSITORY" --add-label security-note
+            gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "Security note from the pipeline: this ticket contains content a reader of the rendered issue cannot see ($(echo "$report" | jq -r '.removed | join(", ")')). It was removed before the agent saw the ticket, and the removal is recorded in the audit log."
+          fi
+
+  agent:
+    needs: start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      cost: ${{ steps.agent.outputs.cost-usd }}
+      ok: ${{ steps.patch.outputs.ok }}
+    steps:
+      # No credentials are left in the checkout: the agent's shell cannot use git to reach GitHub.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cost cap
+        id: budget
+        env:
+          MONTHLY_BUDGET_USD: ${{ vars.MONTHLY_BUDGET_USD }}
+          RUN_BUDGET_USD: ${{ vars.RUN_BUDGET_USD }}
+          READ_TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$READ_TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          node scripts/check-budget.mjs
+
+      - name: Prompt from the sanitized ticket
+        run: |
+          set -euo pipefail
+          jq '.issue' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/issue.json"
+          node factory/sanitize-ticket.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/ticket.md" >/dev/null
+          { cat "$RUNNER_TEMP/ticket.md"; echo; echo "Implement this ticket now. Read CLAUDE.md first for the project conventions."; } > "$RUNNER_TEMP/prompt.md"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Implementer agent
+        id: agent
+        uses: ./.github/actions/run-agent
+        with:
+          agent: implementer
+          anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          model: ${{ vars.IMPLEMENTER_MODEL }}
+          cli-version: ${{ vars.CLAUDE_CODE_VERSION }}
+          system-prompt-file: factory/prompts/implementer.md
+          prompt-file: ${{ runner.temp }}/prompt.md
+          budget-usd: ${{ steps.budget.outputs.run_budget }}
+          ticket: ${{ github.event.issue.number }}
+          allowed-tools: >-
+            Read Edit Write Glob Grep
+            Bash(npm ci) Bash(npm test) Bash(npm run lint) Bash(npm run check) Bash(npm run check:pins)
+            Bash(npm install *) Bash(npm uninstall *) Bash(node --test *)
+            Bash(git status) Bash(git diff) Bash(git diff *) Bash(ls *) Bash(mkdir *)
+
+      - name: Check the work and export it as a patch
+        id: patch
+        if: steps.agent.outputs.is-error == 'false'
+        env:
+          RESULT_FILE: ${{ steps.agent.outputs.result-file }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then echo "::error::The agent made no changes"; exit 1; fi
+          scripts/check-harness-integrity.sh --worktree
+          npm run check
+          git add -A
+          git diff --cached --binary > "$RUNNER_TEMP/agent.patch"
+          jq -r '.result // ""' "$RESULT_FILE" | head -c 20000 > "$RUNNER_TEMP/summary.md"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: implementer
+          if-no-files-found: ignore
+          retention-days: 30
+          path: |
+            ${{ runner.temp }}/agent.patch
+            ${{ runner.temp }}/summary.md
+            ${{ runner.temp }}/tools-implementer.jsonl
+
+  publish:
+    needs: [start, agent]
+    if: needs.agent.outputs.ok == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      pr: ${{ steps.pr.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: implementer
+          path: ${{ runner.temp }}/out
+
+      - name: Apply the patch (it is data here; nothing from it runs) and re-check the harness
+        run: |
+          set -euo pipefail
+          git -c core.hooksPath=/dev/null apply --index "$RUNNER_TEMP/out/agent.patch"
+          scripts/check-harness-integrity.sh --worktree
+
+      - name: Factory bot token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Push branch and open the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          TICKET_TITLE: ${{ github.event.issue.title }}
+          COST: ${{ needs.agent.outputs.cost }}
+          HIDDEN: ${{ needs.start.outputs.hidden }}
+        run: |
+          set -euo pipefail
+          bot_id=$(gh api "users/${APP_SLUG}%5Bbot%5D" -q .id)
+          git checkout -q -B "$BRANCH"
+          git -c core.hooksPath=/dev/null \
+              -c user.name="${APP_SLUG}[bot]" -c user.email="${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com" \
+              commit -q -F - <<MSG
+          ${TICKET_TITLE} (#${TICKET})
+
+          Implemented by the implementer agent.
+
+          Ticket: #${TICKET}
+          Agent-Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          MSG
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c core.hooksPath=/dev/null -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" \
+            push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          {
+            echo "Closes #${TICKET}"
+            echo
+            echo "## What the implementer agent did"
+            echo
+            cat "$RUNNER_TEMP/out/summary.md"
+            echo
+            echo "---"
+            echo "- Agent run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "- Cost: \$${COST}"
+            if [ "$HIDDEN" = "true" ]; then echo "- Security note: hidden content was stripped from the ticket before the agent saw it."; fi
+            echo "- No person wrote or edited code in this pull request."
+          } > "$RUNNER_TEMP/pr-body.md"
+
+          number=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number -q '.[0].number')
+          if [ -z "$number" ]; then
+            url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+              --title "${TICKET_TITLE} (#${TICKET})" --body-file "$RUNNER_TEMP/pr-body.md")
+            number="${url##*/}"
+          else
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
+          # Merges by itself once "ci" and "agent-review" are green. No human merge.
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --auto --squash
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  finish:
+    needs: [start, agent, publish]
+    if: always() && needs.start.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      outcome: ${{ steps.o.outputs.outcome }}
+      details: ${{ steps.o.outputs.details }}
+    steps:
+      - name: Factory bot token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - name: Report on the ticket
+        id: o
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ needs.publish.outputs.pr }}
+          AGENT_RESULT: ${{ needs.agent.result }}
+        run: |
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ -n "$PR" ]; then
+            { echo "outcome=success"; echo "details=opened PR #$PR"; } >> "$GITHUB_OUTPUT"
+            gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "The implementer agent opened #$PR. It merges by itself once CI and the reviewer agent are green; production then waits for a named approver."
+          else
+            { echo "outcome=failure"; echo "details=no PR (agent job: $AGENT_RESULT)"; } >> "$GITHUB_OUTPUT"
+            gh issue edit "$TICKET" --repo "$GITHUB_REPOSITORY" --add-label "agent:failed" --remove-label "agent:in-progress" || true
+            gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "The implementer agent could not finish this ticket. Run: $run_url" || true
+          fi
+
+  audit:
+    needs: [agent, publish, finish]
+    if: always() && needs.finish.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: implementer
+          path: ${{ runner.temp }}/out
+      - uses: ./.github/actions/audit
+        with:
+          agent: implementer
+          action: implement-ticket
+          outcome: ${{ needs.finish.outputs.outcome || 'failure' }}
+          ticket: ${{ github.event.issue.number }}
+          pr: ${{ needs.publish.outputs.pr }}
+          cost-usd: ${{ needs.agent.outputs.cost || '0' }}
+          details: ${{ needs.finish.outputs.details }}
+          tools-file: ${{ runner.temp }}/out/tools-implementer.jsonl

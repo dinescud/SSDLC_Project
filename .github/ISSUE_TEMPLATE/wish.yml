@@ -1,0 +1,21 @@
+name: Wish (product owner)
+description: Something the product should do. The planner agent turns it into tickets.
+title: "Wish: "
+labels: [wish]
+body:
+  - type: textarea
+    id: wish
+    attributes:
+      label: What do you wish for?
+      description: Describe the outcome for the user, not the implementation.
+      placeholder: As a member I want to book a room for a time slot, so that ...
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why does it matter?
+  - type: textarea
+    id: notes
+    attributes:
+      label: Constraints or notes (optional)

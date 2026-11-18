@@ -1,0 +1,58 @@
+{
+  "$comment": "Settings for every factory agent run (passed with --settings). Least privilege: no network tools, no environment dumps, no git push, no edits to the harness. These rules apply even if the prompt is subverted.",
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(**/*.pem)",
+      "Read(**/*.key)",
+      "Read(//proc/**)",
+      "Bash(env)",
+      "Bash(env *)",
+      "Bash(printenv)",
+      "Bash(printenv *)",
+      "Bash(set)",
+      "Bash(export *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(gh *)",
+      "Bash(git push *)",
+      "Bash(git remote *)",
+      "Bash(git config *)",
+      "Bash(npm publish *)",
+      "Bash(npm install -g *)",
+      "Bash(npm install --global *)",
+      "Bash(npm install * -g)",
+      "Bash(npm install * --global)",
+      "Edit(.git/**)",
+      "Write(.git/**)",
+      "Bash(npx *)",
+      "Edit(.github/**)",
+      "Write(.github/**)",
+      "Edit(factory/**)",
+      "Write(factory/**)",
+      "Edit(scripts/**)",
+      "Write(scripts/**)",
+      "Edit(.claude/**)",
+      "Write(.claude/**)",
+      "Edit(CLAUDE.md)",
+      "Write(CLAUDE.md)",
+      "Edit(.npmrc)",
+      "Write(.npmrc)",
+      "Edit(.gitleaks.toml)",
+      "Write(.gitleaks.toml)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "node \"$FACTORY_DIR/hooks/audit-tool.mjs\"" }
+        ]
+      }
+    ]
+  }
+}

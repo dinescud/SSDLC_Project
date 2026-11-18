@@ -1,0 +1,160 @@
+name: Watch
+
+# Alerts -> tickets, with no human in the loop (the repair loop, required in M2).
+#   - every 15 min: production health check
+#   - nightly: vulnerable dependencies (npm audit)
+#   - whenever the Deploy workflow (which runs CI) fails on main, unless a person
+#     rejected the deployment on purpose
+# Each failure opens one ticket (deduplicated by title) in the queue; the
+# dispatcher hands it to the implementer, whose fix goes through the same
+# review and human gate as any other change.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+    - cron: "41 3 * * *"
+  workflow_run:
+    workflows: ["Deploy"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    if: >-
+      vars.FACTORY_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      opened: ${{ steps.open.outputs.opened }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Production health
+        id: health
+        if: github.event_name != 'workflow_run' && vars.PRODUCTION_URL != ''
+        env:
+          PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
+        run: |
+          set -uo pipefail
+          for _ in 1 2 3; do
+            code=$(curl -s -o "$RUNNER_TEMP/h.json" -w '%{http_code}' --max-time 15 "$PRODUCTION_URL/health")
+            [ "$code" = "200" ] && [ "$(jq -r .status "$RUNNER_TEMP/h.json" 2>/dev/null)" = "ok" ] && { echo "healthy"; exit 0; }
+            sleep 20
+          done
+          {
+            echo "title=Incident: production health check failing"
+            echo "body<<EOF"
+            echo "The scheduled health check of \`$PRODUCTION_URL/health\` failed 3 times in a row (last HTTP status: $code)."
+            echo
+            echo "## Acceptance criteria"
+            echo "- [ ] Find the cause from the code and the last deployed changes."
+            echo "- [ ] Add a test that fails before the fix and passes after."
+            echo "- [ ] \`GET /health\` returns 200 with \`{\"status\":\"ok\"}\` again after deploy."
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Vulnerable dependencies
+        id: deps
+        if: github.event.schedule == '41 3 * * *' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -uo pipefail
+          npm audit --audit-level=high --json > "$RUNNER_TEMP/audit.json" && { echo "no high/critical advisories"; exit 0; }
+          summary=$(jq -r '.vulnerabilities | to_entries[] | select(.value.severity=="high" or .value.severity=="critical") | "- `\(.key)` (\(.value.severity)): \(.value.range // "")"' "$RUNNER_TEMP/audit.json" | head -40)
+          {
+            echo "title=Security: vulnerable dependencies found by npm audit"
+            echo "body<<EOF"
+            echo "The nightly \`npm audit\` found high or critical advisories:"
+            echo; echo "$summary"; echo
+            echo "## Acceptance criteria"
+            echo "- [ ] Upgrade each affected package to a fixed version, pinned exactly in package.json and package-lock.json."
+            echo "- [ ] \`npm audit --audit-level=high\` passes."
+            echo "- [ ] All existing tests still pass."
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Failed run on main
+        id: run
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WF: ${{ github.event.workflow_run.name }}
+          URL: ${{ github.event.workflow_run.html_url }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          rejected=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/approvals" -q '[.[] | select(.state=="rejected")] | length' 2>/dev/null || echo 0)
+          if [ "$rejected" != "0" ]; then echo "A person rejected this deployment; not an incident."; exit 0; fi
+          {
+            echo "title=Incident: ${WF} failed on main"
+            echo "body<<EOF"
+            echo "The **${WF}** workflow failed on main at commit \`${SHA}\`: ${URL}"
+            echo
+            echo "## Acceptance criteria"
+            echo "- [ ] Find the failing step and its cause."
+            echo "- [ ] Add a test that fails before the fix and passes after (unless the cause is outside the product code; then explain in the PR)."
+            echo "- [ ] ${WF} is green on main again."
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Factory bot token
+        id: app
+        if: steps.health.outputs.title != '' || steps.deps.outputs.title != '' || steps.run.outputs.title != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+
+      - name: Open tickets (deduplicated)
+        id: open
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          T1: ${{ steps.health.outputs.title }}
+          B1: ${{ steps.health.outputs.body }}
+          T2: ${{ steps.deps.outputs.title }}
+          B2: ${{ steps.deps.outputs.body }}
+          T3: ${{ steps.run.outputs.title }}
+          B3: ${{ steps.run.outputs.body }}
+        run: |
+          set -euo pipefail
+          opened=""
+          open_one() {
+            local title="$1" body="$2" labels="$3"
+            [ -n "$title" ] || return 0
+            if gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json title -q '.[].title' | grep -qxF "$title"; then
+              echo "already open: $title"; return 0
+            fi
+            url=$(printf '%s\n\n---\nOpened by the watch workflow: %s\n' "$body" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+                  | gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file - --label "$labels")
+            opened="$opened ${url##*/}"
+          }
+          open_one "$T1" "$B1" "ticket,queued,incident"
+          open_one "$T2" "$B2" "ticket,queued,dependencies"
+          open_one "$T3" "$B3" "ticket,queued,incident"
+          echo "opened=${opened# }" >> "$GITHUB_OUTPUT"
+
+  audit:
+    needs: check
+    if: needs.check.outputs.opened != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/audit
+        with:
+          agent: watcher
+          action: open-incident-ticket
+          outcome: success
+          ticket: ${{ needs.check.outputs.opened }}
+          details: tickets ${{ needs.check.outputs.opened }}

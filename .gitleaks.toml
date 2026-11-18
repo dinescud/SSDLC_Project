@@ -1,0 +1,28 @@
+# Secrets handling: CI fails if gitleaks finds a secret anywhere in the git history.
+# Uses the default gitleaks rules plus a few project-specific ones.
+title = "factory gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key"
+regex = '''sk-ant-[A-Za-z0-9_\-]{20,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "render-deploy-hook"
+description = "Render deploy hook URL (anyone holding it can deploy)"
+regex = '''https://api\.render\.com/deploy/srv-[A-Za-z0-9]+\?key=[A-Za-z0-9_\-]+'''
+keywords = ["api.render.com/deploy"]
+
+[[rules]]
+id = "stripe-key"
+description = "Stripe secret or restricted key, including test mode"
+regex = '''(sk|rk)_(test|live)_[A-Za-z0-9]{16,}'''
+keywords = ["sk_test_", "sk_live_", "rk_test_", "rk_live_"]
+
+[allowlist]
+description = "Example files hold placeholders only"
+paths = ['''\.env\.example$''']

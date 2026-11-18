@@ -1,0 +1,13 @@
+node_modules/
+coverage/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite
+data/
+.DS_Store
+npm-debug.log*
+# local Claude Code settings of a team member
+.claude/settings.local.json
