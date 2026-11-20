@@ -84,6 +84,7 @@ human gate. The script sets:
 gh secret set ANTHROPIC_API_KEY                                   # paste the key at the prompt
 gh secret set FACTORY_APP_ID                                      # the App ID shown on the app page
 gh secret set FACTORY_APP_PRIVATE_KEY < ~/Downloads/bookly-factory-bot.*.private-key.pem
+gh variable set FACTORY_BOT_LOGIN --body 'bookly-factory-bot[bot]'           # <app-slug>[bot]: only its revision requests are trusted
 gh secret set RENDER_DEPLOY_HOOK_URL --env production             # environment secret: only the deploy job can read it
 gh variable set PRODUCTION_URL --body https://bookly-xxxx.onrender.com
 ```

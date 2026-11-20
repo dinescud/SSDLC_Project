@@ -57,6 +57,7 @@ gh variable get IMPLEMENTER_MODEL  --repo "$REPO" >/dev/null 2>&1 || setvar IMPL
 gh variable get REVIEWER_MODEL     --repo "$REPO" >/dev/null 2>&1 || setvar REVIEWER_MODEL "claude-opus-5-5"
 gh variable get PLANNER_MODEL      --repo "$REPO" >/dev/null 2>&1 || setvar PLANNER_MODEL "claude-sonnet-5-5"
 gh variable get CLAUDE_CODE_VERSION --repo "$REPO" >/dev/null 2>&1 || setvar CLAUDE_CODE_VERSION "2.1.327"
+gh variable get MAX_REVISIONS      --repo "$REPO" >/dev/null 2>&1 || setvar MAX_REVISIONS "2"
 gh variable get PRODUCTION_URL     --repo "$REPO" >/dev/null 2>&1 || echo "  PRODUCTION_URL not set yet: gh variable set PRODUCTION_URL --body https://<service>.onrender.com"
 
 say "Environment 'production' (human gate)"

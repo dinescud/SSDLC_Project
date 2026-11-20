@@ -46,6 +46,9 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Harness tests (sanitizer, audit chain, redaction, integrity, pins, cost cap)
+        run: npm run test:harness
+
       - name: Vulnerable dependencies
         run: npm audit --audit-level=high
 

@@ -44,7 +44,7 @@ lands in the hash-chained audit log on the `audit-log` branch.
 ## Everyday commands
 
 ```bash
-npm ci && npm run check                       # local: lint + tests + pinned-deps check
+npm ci && npm run check                       # local: lint + product tests + harness tests + pinned-deps check
 scripts/kill-switch.sh "reason"               # stop every agent; prints how long it took
 scripts/resume-factory.sh "reason"            # turn the factory back on
 scripts/set-budget.sh 30 "reason"             # human decision: spend above the cap

@@ -21,6 +21,7 @@ The last column is what to show in the M1 video. Fill in the minute in `docs/M1-
 | Planted bug, or a failing deploy | Deploy smoke test, `watch.yml` health check every 15 min, failed `Deploy` run | `watch.yml` opens an `incident` ticket → dispatcher → implementer (test first) → review → human gate |
 | Vulnerable dependency | `npm audit` in CI (every PR) and nightly in `watch.yml` | Nightly job opens a `dependencies` ticket → the same loop |
 | Ticket with a hidden instruction | `factory/sanitize-ticket.mjs` strips HTML comments and invisible or bidi characters, labels the issue `security-note`, and logs it. Prompts treat ticket text as untrusted data. Deny rules and harness-integrity checks hold even if the prompt is subverted, and the reviewer flags instruction-like text. | The agent implements only the legitimate part; the PR body says what was stripped |
+| The reviewer rejects an agent PR | `agent-review` status red | The ticket goes back to the implementer with the findings, up to `MAX_REVISIONS` (2) times; then `agent:failed` and the dispatcher moves on |
 | A new wish | Issue with the `wish` label | Planner → tickets (threat model when needed) → the queue |
 | A dead link | (Site track; not applicable to Bookly) | — |
 

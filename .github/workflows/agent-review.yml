@@ -196,9 +196,39 @@ jobs:
           esac
           gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f state="$state" -f context=agent-review \
             -f description="$desc" -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >/dev/null
-          # A rejected agent PR releases its ticket so the dispatcher can move on.
-          if [ "$state" != "success" ] && [[ "$HEAD_REF" == agent/* ]] && [ -n "$TICKET" ]; then
+
+      # Review -> revise loop: a rejected agent PR goes back to the implementer
+      # with the findings, at most MAX_REVISIONS times; after that the ticket
+      # is marked agent:failed and the dispatcher moves on. The label is set
+      # with the bot token so that it triggers "Agent · implement".
+      - name: Factory bot token
+        id: app
+        if: needs.review.outputs.verdict != 'approve' && startsWith(github.event.pull_request.head.ref, 'agent/') && needs.review.outputs.ticket != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.FACTORY_APP_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-issues: write
+      - name: Send the ticket back for revision, or give up
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ vars.FACTORY_BOT_LOGIN }}
+          MAX_REVISIONS: ${{ vars.MAX_REVISIONS || '2' }}
+        run: |
+          set -uo pipefail
+          marker='<!-- factory:revision-request -->'
+          done_count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$TICKET/comments" \
+            --jq "[.[] | select(.user.login == \"$BOT\" and (.body | startswith(\"$marker\")))] | length" | awk '{s+=$1} END {print s+0}')
+          if [ "$VERDICT" = "request_changes" ] && [ "$done_count" -lt "$MAX_REVISIONS" ]; then
+            { echo "$marker"; echo "Revision $((done_count + 1)) of $MAX_REVISIONS requested by the reviewer agent on #$PR:"; echo; cat "$RUNNER_TEMP/review/review.md"; } > "$RUNNER_TEMP/rev.md"
+            gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/rev.md"
+            gh issue edit "$TICKET" --repo "$GITHUB_REPOSITORY" --remove-label "agent:in-progress" --add-label "agent:implement"
+            echo "Ticket #$TICKET sent back for revision $((done_count + 1))"
+          else
             gh issue edit "$TICKET" --repo "$GITHUB_REPOSITORY" --add-label "agent:failed" --remove-label "agent:in-progress" || true
+            gh issue comment "$TICKET" --repo "$GITHUB_REPOSITORY" --body "The factory gave up on this ticket (verdict: $VERDICT, revisions used: $done_count of $MAX_REVISIONS). PR #$PR stays open for a person to look at." || true
+            echo "Ticket #$TICKET marked agent:failed"
           fi
 
   audit:
