@@ -1,6 +1,6 @@
 # M1: one ticket to production. Bookly software factory
 
-**Team:** Deni Dinescu (dinescud) · Stef Vanessa · **Video (≤10 min):** <link, open to anyone with the link> ·
+**Team:** Deni Dinescu (dinescud) · Stef Vanessa (stefvanessa) · **Video (≤10 min):** <link, open to anyone with the link> ·
 **Repo:** https://github.com/dinescud/SSDLC_Project · **Live:** https://bookly-hxu2.onrender.com
 
 ## 1. Choices
