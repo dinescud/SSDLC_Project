@@ -48,12 +48,28 @@ What this buys you:
 - it **cannot set the `agent-review` status** (no *Commit statuses* permission), so an agent cannot approve itself;
 - it **cannot read secrets** or approve deployments.
 
-## 3. Anthropic API key (cost cap backstop)
+## 3. Claude credentials: use your subscription, $0 extra
 
-console.anthropic.com → **Workspaces → Create workspace** `factory`, then:
-- **Limits → set a monthly spend limit** for the workspace, equal to `MONTHLY_BUDGET_USD` (default $20). This is
-  the hard backstop: even if every other check failed, the API stops at this number.
-- **API keys → Create key** *in that workspace*. Use it only for the factory.
+**Option A (recommended): your Claude Pro or Max subscription.** On your computer, with Claude Code installed
+(`npm install -g @anthropic-ai/claude-code`), run:
+
+```bash
+claude setup-token
+```
+
+It opens a browser to log in, then prints a long-lived token (`sk-ant-oat...`). It goes into the
+`CLAUDE_CODE_OAUTH_TOKEN` secret in step 6. Nothing is billed per use: agent runs count against your
+plan's usage limits, the same as using Claude Code yourself.
+- The plan's usage limits are the hard ceiling, in place of a spend limit. If a limit is hit, the agent run fails
+  cleanly, the ticket gets `agent:failed`, and the dispatcher retries it later.
+- Models: Sonnet works on every plan. Opus for the reviewer needs a plan that includes it
+  (`gh variable set REVIEWER_MODEL --body claude-opus-5-5`).
+- Treat the token like a password: anyone holding it can use your subscription. To revoke it, log out of that
+  session in your claude.ai settings, then create a new one.
+
+**Option B: a pay-per-use API key.** console.anthropic.com → **Workspaces → Create** `factory` → **Limits**:
+monthly spend limit = `MONTHLY_BUDGET_USD` → **API keys → Create key** in that workspace. Store it as
+`ANTHROPIC_API_KEY`. If both secrets are set, the subscription token is used.
 
 ## 4. Render (production)
 
@@ -81,7 +97,7 @@ human gate. The script sets:
 ## 6. Secrets: you type them; they never go in a file
 
 ```bash
-gh secret set ANTHROPIC_API_KEY                                   # paste the key at the prompt
+gh secret set CLAUDE_CODE_OAUTH_TOKEN                             # paste the token from `claude setup-token`
 gh secret set FACTORY_APP_ID                                      # the App ID shown on the app page
 gh secret set FACTORY_APP_PRIVATE_KEY < ~/Downloads/bookly-factory-bot.*.private-key.pem
 gh variable set FACTORY_BOT_LOGIN --body 'bookly-factory-bot[bot]'           # <app-slug>[bot]: only its revision requests are trusted
@@ -107,4 +123,4 @@ Then delete the downloaded `.pem` file.
 | Read-only token | Repo → Settings → Actions → General → Workflow permissions |
 | App permissions | Settings → Developer settings → GitHub Apps → bookly-factory-bot → Permissions |
 | Variables / secrets | Repo → Settings → Secrets and variables → Actions |
-| Spend limit | Anthropic Console → Workspaces → factory → Limits |
+| Usage limit | claude.ai → Settings → Usage (subscription), or Anthropic Console → Limits (API key) |

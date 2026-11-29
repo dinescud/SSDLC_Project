@@ -118,6 +118,7 @@ jobs:
         uses: ./.github/actions/run-agent
         with:
           agent: reviewer
+          claude-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
           model: ${{ vars.REVIEWER_MODEL }}
           cli-version: ${{ vars.CLAUDE_CODE_VERSION }}

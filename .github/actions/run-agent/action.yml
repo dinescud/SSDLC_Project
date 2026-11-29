@@ -6,7 +6,8 @@ description: >
   PostToolUse hook that logs every tool call for the audit log.
 inputs:
   agent: { description: "implementer | reviewer | planner", required: true }
-  anthropic-api-key: { description: "API key from the factory workspace", required: true }
+  claude-oauth-token: { description: "Claude subscription token from `claude setup-token` (preferred: no extra cost)", required: false, default: "" }
+  anthropic-api-key: { description: "API key from a dedicated Anthropic workspace (alternative, billed per use)", required: false, default: "" }
   model: { description: "Model ID", required: true }
   cli-version: { description: "Exact @anthropic-ai/claude-code version", required: true }
   system-prompt-file: { description: "Role prompt, appended to the system prompt", required: true }
@@ -39,6 +40,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-oauth-token }}
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
         MODEL: ${{ inputs.model }}
         SYSTEM_PROMPT_FILE: ${{ inputs.system-prompt-file }}
@@ -53,6 +55,10 @@ runs:
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       run: |
         set -uo pipefail
+        # Exactly one credential reaches Claude Code: the subscription token if set, else the API key.
+        if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then unset ANTHROPIC_API_KEY; echo "auth: Claude subscription token"
+        elif [ -n "$ANTHROPIC_API_KEY" ]; then unset CLAUDE_CODE_OAUTH_TOKEN; echo "auth: Anthropic API key"
+        else echo "::error::Set the CLAUDE_CODE_OAUTH_TOKEN secret (or ANTHROPIC_API_KEY)"; exit 1; fi
         # The agent must not be able to change its own guard rails: run it with a
         # private copy of the harness config, outside the working tree.
         export FACTORY_DIR="$RUNNER_TEMP/factory-${FACTORY_AGENT}"

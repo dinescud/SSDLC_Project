@@ -54,7 +54,7 @@ setvar FACTORY_ENABLED     "true"
 gh variable get MONTHLY_BUDGET_USD --repo "$REPO" >/dev/null 2>&1 || setvar MONTHLY_BUDGET_USD "20"
 gh variable get RUN_BUDGET_USD     --repo "$REPO" >/dev/null 2>&1 || setvar RUN_BUDGET_USD "2"
 gh variable get IMPLEMENTER_MODEL  --repo "$REPO" >/dev/null 2>&1 || setvar IMPLEMENTER_MODEL "claude-sonnet-5-5"
-gh variable get REVIEWER_MODEL     --repo "$REPO" >/dev/null 2>&1 || setvar REVIEWER_MODEL "claude-opus-5-5"
+gh variable get REVIEWER_MODEL     --repo "$REPO" >/dev/null 2>&1 || setvar REVIEWER_MODEL "claude-sonnet-5-5"
 gh variable get PLANNER_MODEL      --repo "$REPO" >/dev/null 2>&1 || setvar PLANNER_MODEL "claude-sonnet-5-5"
 gh variable get CLAUDE_CODE_VERSION --repo "$REPO" >/dev/null 2>&1 || setvar CLAUDE_CODE_VERSION "2.1.327"
 gh variable get MAX_REVISIONS      --repo "$REPO" >/dev/null 2>&1 || setvar MAX_REVISIONS "2"
@@ -111,8 +111,9 @@ cat <<'TXT'
        gh secret set FACTORY_APP_ID
        gh secret set FACTORY_APP_PRIVATE_KEY < factory-bot.private-key.pem
        gh variable set FACTORY_BOT_LOGIN --body '<app-slug>[bot]'
-  2. Anthropic API key from a dedicated workspace with a spend limit:
-       gh secret set ANTHROPIC_API_KEY
+  2. Claude subscription token (no extra cost; run `claude setup-token` on your computer):
+       gh secret set CLAUDE_CODE_OAUTH_TOKEN
+     (or, billed per use: gh secret set ANTHROPIC_API_KEY)
   3. Render deploy hook, scoped to the production environment only:
        gh secret set RENDER_DEPLOY_HOOK_URL --env production
        gh variable set PRODUCTION_URL --body https://<service>.onrender.com
