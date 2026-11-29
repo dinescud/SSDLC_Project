@@ -1,10 +1,10 @@
 # M1: one ticket to production. Bookly software factory
 
-**Team:** Deni Dinescu (dinescud)<, + teammates> · **Video (≤10 min):** <link, open to anyone with the link> ·
+**Team:** Deni Dinescu (dinescud) · Stef Vanessa · **Video (≤10 min):** <link, open to anyone with the link> ·
 **Repo:** https://github.com/dinescud/SSDLC_Project · **Live:** https://bookly-hxu2.onrender.com
 
 ## 1. Choices
-- **Team and roles:** <name>: harness, CI and setup · <name>: agents and prompts · <name>: product owner (wishes, tickets, human log).
+- **Who does what:** **Deni Dinescu**: harness, CI, agents and one-time setup. **Stef Vanessa**: product owner (ticket and wishes), deploy approver, video and harness demos, human log.
 - **Size:** Complex track, a new product. **Bookly**: room booking with accounts, roles (member/admin), personal data and Stripe in test mode.
 - **Factory:** GitHub (Issues, Actions, rulesets, environments) · agents run with Claude Code CLI `2.1.327`, headless in Actions:
   planner, dispatcher (rules only), implementer, reviewer (fresh context, read-only), watch. Model `claude-sonnet-5-5` for all. Production on Render.
