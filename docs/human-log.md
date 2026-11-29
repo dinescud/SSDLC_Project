@@ -20,6 +20,9 @@ Decisions: **D1** deploy to production · **D2** spend above the cap · **D3** d
 | 2026-11-29 | dinescud | Created the Render service `bookly` from `render.yaml` (auto-deploy off) | setup | |
 | 2026-11-29 | dinescud | Ran `scripts/setup/bootstrap-github.sh dinescud` (branch rules, `production` environment, labels, variables, `audit-log` branch) | setup | |
 | 2026-11-29 | dinescud | Set the bot secrets, the `RENDER_DEPLOY_HOOK_URL` environment secret and `PRODUCTION_URL` | setup | |
-| | | Merged the dry-run harness PR (human-log update) | setup | |
-| | | Opened the M1 first ticket "Public room catalogue" | backlog | |
-| | | Approved the production deploy | D1 | |
+| 2026-11-29 ~16:38 | dinescud | Merged dry-run PR #1 (human-log update) after `ci` and `agent-review` were green | setup | |
+| 2026-11-29 16:40 | dinescud | Approved the production deploy of `a57695b` (dry run of the human gate) | D1 | |
+| 2026-11-29 | dinescud | Asked Claude to skip deploys for docs-only merges, and merged that PR | setup | |
+| | dinescud | Ran the kill switch drill (`scripts/kill-switch.sh`) and resumed the factory | kill | |
+| | dinescud | Opened the M1 first ticket #__ "Public room catalogue: GET /rooms" | backlog | #__ |
+| | dinescud | Approved the production deploy of the M1 ticket (PR #__) | D1 | #__ |

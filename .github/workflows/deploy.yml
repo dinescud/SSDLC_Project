@@ -9,6 +9,10 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # Docs-only merges change nothing in production: no deploy, no approval click.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 permissions: {}

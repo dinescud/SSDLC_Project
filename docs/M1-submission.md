@@ -1,30 +1,38 @@
-# M1 submission page (draft, one A4 page; export to PDF)
+# M1: one ticket to production. Bookly software factory
 
-**Team:** <names> · **Video:** <link, open to anyone with the link> · **Repo:** <link>
+**Team:** Deni Dinescu (dinescud)<, + teammates> · **Video (≤10 min):** <link, open to anyone with the link> ·
+**Repo:** https://github.com/dinescud/SSDLC_Project · **Live:** https://bookly-hxu2.onrender.com
 
-## Choices
-- **Team and roles:** <name>: harness and CI · <name>: agents and prompts · <name>: product owner, wishes and review of the human log
-- **Size:** Complex, a new product: **Bookly**, room booking with accounts, roles, personal data and Stripe test mode.
-- **Factory:** GitHub (Actions, Issues, rulesets, environments) · Claude Code CLI `2.1.327`, run headless in Actions ·
-  models: `claude-sonnet-5-5` for the implementer, reviewer and planner · production on Render (free plan).
-- **Planned spend:** $0 extra. Agents run on the team's existing Claude subscription (`claude setup-token`); GitHub Actions (public repo) and Render (free plan) cost nothing. Usage budget `MONTHLY_BUDGET_USD=20` (API-equivalent), plus the plan's usage limits as the hard ceiling.
+## 1. Choices
+- **Team and roles:** <name>: harness, CI and setup · <name>: agents and prompts · <name>: product owner (wishes, tickets, human log).
+- **Size:** Complex track, a new product. **Bookly**: room booking with accounts, roles (member/admin), personal data and Stripe in test mode.
+- **Factory:** GitHub (Issues, Actions, rulesets, environments) · agents run with Claude Code CLI `2.1.327`, headless in Actions:
+  planner, dispatcher (rules only), implementer, reviewer (fresh context, read-only), watch. Model `claude-sonnet-5-5` for all. Production on Render.
+- **Spend per month:** $0 extra. Agents use the team's existing Claude subscription (`claude setup-token`); GitHub (public repo) and Render (free plan) are free.
+  Usage budget `MONTHLY_BUDGET_USD=20` (API-equivalent); the plan's usage limits are the hard ceiling. The M1 dry run used $0.09.
 
-## Harness (minute in the video)
-| Item | How | Min |
+## 2. Harness (how, and the minute in the video)
+| Item | How it is done | Min |
 |---|---|---|
-| Least privilege | Coding agent has no GitHub token and no network tools; pushes go through a GitHub App token (no workflows, secrets or statuses permission); read-only `GITHUB_TOKEN` | |
-| Protected branch | Ruleset: PR required, checks `ci` + `agent-review`, no bypass | |
-| Human gate | `production` environment with named required reviewers; Render auto-deploy off | |
-| Pinned dependencies | Exact npm versions + lockfile, Actions pinned to SHAs, `check:pins` in CI | |
-| Secrets handling | gitleaks in CI over the full history; secrets only in GitHub Secrets | |
-| Audit log | Hash-chained JSONL on `audit-log`; who, what, when, ticket, cost; per-tool hook log | |
-| Cost cap | Monthly ledger check + `--max-budget-usd` per run + the subscription's usage limits | |
-| Kill switch | `scripts/kill-switch.sh`: stopped everything in __ s | |
+| Least privilege | The coding agent holds **no GitHub token**: checkout without credentials, tool allowlist without `gh`/`curl`/`git push`. Its patch is pushed from a separate job by a GitHub App (contents, issues, PRs only; no workflows, secrets or statuses permission; 1 h tokens). Default `GITHUB_TOKEN` read-only. | __ |
+| Protected branch | Ruleset on `main`: PR required, required checks `ci` + `agent-review`, squash only, no force-push or delete, **no bypass**. A direct `git push origin main` is rejected. | __ |
+| Human gate | `production` environment with a named required reviewer; Render auto-deploy off; the deploy hook is an environment secret. The approver's name is written to the audit log. | __ |
+| Pinned dependencies | Exact versions + `package-lock.json` with integrity hashes, `npm ci`; every GitHub Action pinned to a commit SHA; CLI and gitleaks pinned (checksum-verified). `check:pins` fails CI on any range. | __ |
+| Secrets handling | gitleaks scans the full git history in CI (custom rules for Anthropic, Stripe, Render hook); secrets only in GitHub Secrets; the agent cannot run `env` or read `.env`/`*.pem`; the tool log redacts tokens. | __ |
+| Audit log | Every agent run appends who/what/when/ticket/PR/cost to the `audit-log` branch, SHA-256 hash-chained (`audit-query --verify`), plus a log of every tool call. Deploy approvals are logged with the approver's name. | __ |
+| Cost cap (M2) | Before each run the monthly ledger is checked against `MONTHLY_BUDGET_USD`; each run gets `--max-budget-usd`; the subscription's usage limits are the hard stop. | __ |
+| Kill switch (M2) | `scripts/kill-switch.sh` sets `FACTORY_ENABLED=false` and cancels every agent run: **stopped everything in __ s**. | __ |
 
-## One ticket end to end
-Ticket #__ "Public room catalogue" → PR #__ by the implementer → `ci` green → reviewer agent approved (fresh context) →
-auto-merge → <name> approved the deploy at __:__ → live at <url>/rooms. Cost $__. No one wrote or edited code in the PR.
-<If anyone stepped in: where and why.>
+## 3. One ticket, end to end
+Ticket **#__** "Public room catalogue: GET /rooms" (5 acceptance criteria) → dispatcher → implementer agent opened PR **#__** →
+`ci` green → reviewer agent (fresh context) approved → auto-merge → **Deni Dinescu approved the deploy** at __:__ UTC → live at
+https://bookly-hxu2.onrender.com/rooms. Agent cost $__ (API-equivalent). **Nobody wrote or edited code in that PR.**
+<If someone stepped in: where and why. Otherwise: "No human intervention.">
 
-## Human actions
-<copy from docs/human-log.md: each action and its decision (D1 / D2 / D3 / setup / backlog)>
+## 4. Human actions (decision: D1 deploy · D2 spend above cap · D3 destructive data change · setup · backlog)
+- **setup:** created `main` and set it as default; created the GitHub App, the Claude subscription token and the Render service;
+  ran `bootstrap-github.sh`; set secrets and variables; merged harness PRs #1–#__ (docs, deploy filter).
+- **D1:** approved the dry-run deploy of PR #1 (29 Nov, 16:40 UTC); approved the deploy of the M1 ticket (PR #__, __:__ UTC).
+- **backlog:** opened ticket #__ (product owner).
+- **kill:** kill switch drill, then resume.
+- **D2, D3:** none.
