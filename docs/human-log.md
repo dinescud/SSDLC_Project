@@ -24,6 +24,9 @@ Decisions: **D1** deploy to production · **D2** spend above the cap · **D3** d
 | 2026-11-29 16:40 | dinescud | Approved the production deploy of `a57695b` (dry run of the human gate) | D1 | |
 | 2026-11-29 | dinescud | Asked Claude to skip deploys for docs-only merges, and merged that PR | setup | |
 | | dinescud | Added Stef Vanessa (`stefvanessa`) as a collaborator and re-ran the bootstrap script so she is a named deploy approver | setup | |
-| | stefvanessa | Ran the kill switch drill (`scripts/kill-switch.sh`) and resumed the factory | kill | |
-| | stefvanessa | Opened the M1 first ticket #__ "Public room catalogue: GET /rooms" | backlog | #__ |
-| | stefvanessa | Approved the production deploy of the M1 ticket (PR #__) | D1 | #__ |
+| | dinescud | Ran the kill switch drill (`scripts/kill-switch.sh`) and resumed the factory, narrated by Stef | kill | |
+| 2026-11-30 11:26 | stefvanessa | Opened the M1 first ticket #3 "Public room catalogue: GET /rooms" | backlog | #3 |
+| 2026-11-30 11:32 | stefvanessa | Approved the production deploy of the M1 ticket (PR #4, commit `984eaf8`) | D1 | #3 |
+| 2026-11-30 | dinescud | Reported that the Deploy run failed after the merge. Claude found a bug in the harness (the smoke test exited on its first `curl` timeout, because GitHub runs steps with `bash -e`) and fixed it in a harness PR. No code in PR #4 was touched. | setup (intervention) | #3 |
+| | dinescud | Closed incident #5 (opened by the watch workflow for that false failure) as not planned | other | #5 |
+| | stefvanessa | Approved the re-deploy of `main` after the harness fix | D1 | #3 |

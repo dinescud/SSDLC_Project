@@ -54,7 +54,7 @@ runs:
         DISABLE_TELEMETRY: "1"
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       run: |
-        set -uo pipefail
+        set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
         # Exactly one credential reaches Claude Code: the subscription token if set, else the API key.
         if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then unset ANTHROPIC_API_KEY; echo "auth: Claude subscription token"
         elif [ -n "$ANTHROPIC_API_KEY" ]; then unset CLAUDE_CODE_OAUTH_TOKEN; echo "auth: Anthropic API key"
