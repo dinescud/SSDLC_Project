@@ -28,5 +28,6 @@ Decisions: **D1** deploy to production · **D2** spend above the cap · **D3** d
 | 2026-11-30 11:26 | stefvanessa | Opened the M1 first ticket #3 "Public room catalogue: GET /rooms" | backlog | #3 |
 | 2026-11-30 11:32 | stefvanessa | Approved the production deploy of the M1 ticket (PR #4, commit `984eaf8`) | D1 | #3 |
 | 2026-11-30 | dinescud | Reported that the Deploy run failed after the merge. Claude found a bug in the harness (the smoke test exited on its first `curl` timeout, because GitHub runs steps with `bash -e`) and fixed it in a harness PR. No code in PR #4 was touched. | setup (intervention) | #3 |
+| | dinescud | Temporarily set the `protect-main` ruleset to Disabled to merge harness PR #2 (the reviewer agent on `main` rejected every harness change, even from people; PR #2 fixes that), then set it back to Active | setup (override) | |
 | | dinescud | Closed incident #5 (opened by the watch workflow for that false failure) as not planned | other | #5 |
 | | stefvanessa | Approved the re-deploy of `main` after the harness fix | D1 | #3 |

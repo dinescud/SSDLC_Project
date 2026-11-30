@@ -24,15 +24,23 @@
 | Kill switch (M2) | `scripts/kill-switch.sh` sets `FACTORY_ENABLED=false` and cancels every agent run: **stopped everything in __ s**. | __ |
 
 ## 3. One ticket, end to end
-Ticket **#__** "Public room catalogue: GET /rooms" (5 acceptance criteria) → dispatcher → implementer agent opened PR **#__** →
-`ci` green → reviewer agent (fresh context) approved → auto-merge → **Deni Dinescu approved the deploy** at __:__ UTC → live at
-https://bookly-hxu2.onrender.com/rooms. Agent cost $__ (API-equivalent). **Nobody wrote or edited code in that PR.**
-<If someone stepped in: where and why. Otherwise: "No human intervention.">
+Ticket **#3** "Public room catalogue: GET /rooms" (5 acceptance criteria, opened by Stef, 30 Nov 11:26 UTC) → dispatcher →
+implementer agent opened PR **#4** → `ci` green → reviewer agent (fresh context) **requested changes** → the implementer
+revised the PR by itself → reviewer approved → auto-merge → **Stef Vanessa approved the deploy at 11:32 UTC** → live at
+https://bookly-hxu2.onrender.com/rooms. Agent cost $0.35 (API-equivalent; nothing billed). **Nobody wrote or edited code in that PR.**
+
+**Human intervention:** after the merge, a harness bug in the deploy's smoke test (it gave up on its first timeout while
+Render restarted) marked the deploy as failed, and the watch workflow opened incident #5. Deni and Claude fixed the
+harness in PR #2; no code in PR #4 was touched. PR #2 itself was blocked by a second harness bug (the reviewer agent
+rejected every harness change, even from people), so Deni briefly disabled the branch ruleset to merge it, then re-enabled it.
 
 ## 4. Human actions (decision: D1 deploy · D2 spend above cap · D3 destructive data change · setup · backlog)
-- **setup:** created `main` and set it as default; created the GitHub App, the Claude subscription token and the Render service;
-  ran `bootstrap-github.sh`; set secrets and variables; merged harness PRs #1–#__ (docs, deploy filter).
-- **D1:** approved the dry-run deploy of PR #1 (29 Nov, 16:40 UTC); approved the deploy of the M1 ticket (PR #__, __:__ UTC).
-- **backlog:** opened ticket #__ (product owner).
-- **kill:** kill switch drill, then resume.
+- **setup (Deni):** created `main` and set it as default; created the GitHub App, the Claude subscription token and the Render
+  service; ran `bootstrap-github.sh`; set secrets and variables; added Stef as collaborator and deploy approver; merged harness
+  PRs #1 and #2 (for #2, ruleset briefly disabled to merge the reviewer fix).
+- **D1:** Deni approved the dry-run deploy of PR #1 (29 Nov, 16:40 UTC). Stef approved the deploy of the M1 ticket
+  (PR #4, 30 Nov, 11:32 UTC) and the re-deploy after the harness fix (__:__ UTC).
+- **backlog:** Stef opened ticket #3 as product owner (30 Nov, 11:26 UTC).
+- **kill switch:** Deni ran the drill (stopped in __ s) and resumed the factory; Stef narrated.
+- **other:** Deni closed incident #5 (a false alarm caused by the harness bug).
 - **D2, D3:** none.

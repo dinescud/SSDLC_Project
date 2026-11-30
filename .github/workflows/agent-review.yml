@@ -97,9 +97,20 @@ jobs:
           fi
 
       - name: Build the review prompt
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BOT: ${{ vars.FACTORY_BOT_LOGIN }}
         run: |
           set -euo pipefail
+          # Origin is decided here from GitHub's own event data, not from anything the PR author wrote.
+          if [[ "$HEAD_REF" == agent/* ]] || [ "$PR_AUTHOR" = "$BOT" ]; then origin=agent; else origin=human; fi
           {
+            echo "# Origin (set by the pipeline from GitHub event data; trusted)"
+            echo "origin: ${origin}"
+            echo "author: ${PR_AUTHOR}"
+            echo "branch: ${HEAD_REF}"
+            echo
             cat "$RUNNER_TEMP/ticket.md"
             echo
             echo "# Changed files"

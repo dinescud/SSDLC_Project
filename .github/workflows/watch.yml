@@ -93,21 +93,18 @@ jobs:
           set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
           rejected=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/approvals" -q '[.[] | select(.state=="rejected")] | length' 2>/dev/null || echo 0)
           if [ "$rejected" != "0" ]; then echo "A person rejected this deployment; not an incident."; exit 0; fi
-          # The repair agent cannot read run logs, so put the failing jobs, steps and error lines in the ticket.
+          # The repair agent cannot read run logs, so name the failing jobs and steps in the ticket. Only names
+          # defined in our own workflow files go in: raw log lines could carry attacker-controlled text.
           # shellcheck disable=SC2016  # the backticks are Markdown inside a jq filter
           failed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" \
             -q '.jobs[] | select(.conclusion=="failure") | "- job `\(.name)`, step(s): \([.steps[] | select(.conclusion=="failure") | "`" + .name + "`"] | join(", "))"' 2>/dev/null || true)
-          errors=$(for j in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs" -q '.jobs[] | select(.conclusion=="failure") | .id' 2>/dev/null); do
-                     gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$j/logs" 2>/dev/null | sed -E 's/^[0-9TZ:.-]+ //' | grep -E '^(##\[error\]|::error::)' | tail -5
-                   done | head -c 3000)
           {
             echo "title=Incident: ${WF} failed on main"
             echo "body<<EOF"
             echo "The **${WF}** workflow failed on main at commit \`${SHA}\`: ${URL}"
             echo
             echo "## What failed"
-            echo "${failed:-"(could not read the job list)"}"
-            if [ -n "$errors" ]; then echo; echo "Error lines from the log:"; echo '```'; echo "$errors"; echo '```'; fi
+            echo "${failed:-"(could not read the job list)"}" | tr -cd '[:print:]\n' | head -c 2000
             echo
             echo "## Acceptance criteria"
             echo "- [ ] Find the failing step and its cause."
