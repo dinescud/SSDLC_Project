@@ -1,5 +1,6 @@
 import express from 'express';
 import helmet from 'helmet';
+import { roomsRouter } from './rooms/routes.js';
 
 /**
  * Builds the Express application. Kept separate from server.js so tests can
@@ -16,6 +17,8 @@ export function createApp({ version = process.env.RENDER_GIT_COMMIT ?? 'dev' } =
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', version });
   });
+
+  app.use('/rooms', roomsRouter());
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'not_found' });
