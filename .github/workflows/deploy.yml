@@ -9,6 +9,10 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # Docs-only merges change nothing in production: no deploy, no approval click.
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   workflow_dispatch:
 
 permissions: {}
@@ -46,7 +50,7 @@ jobs:
         env:
           PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
           for i in $(seq 1 60); do
             v=$(curl -fsS --max-time 10 "$PRODUCTION_URL/health" 2>/dev/null | jq -r '.version // empty')
             if [ "$v" = "$GITHUB_SHA" ]; then echo "production is serving $GITHUB_SHA"; exit 0; fi
@@ -72,7 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" > "$RUNNER_TEMP/approvals.json" || echo '[]' > "$RUNNER_TEMP/approvals.json"
           approver=$(jq -r '[.[] | select(.state=="approved")][0].user.login // ""' "$RUNNER_TEMP/approvals.json")
           rejecter=$(jq -r '[.[] | select(.state=="rejected")][0].user.login // ""' "$RUNNER_TEMP/approvals.json")

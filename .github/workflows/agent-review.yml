@@ -97,9 +97,20 @@ jobs:
           fi
 
       - name: Build the review prompt
+        env:
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BOT: ${{ vars.FACTORY_BOT_LOGIN }}
         run: |
           set -euo pipefail
+          # Origin is decided here from GitHub's own event data, not from anything the PR author wrote.
+          if [[ "$HEAD_REF" == agent/* ]] || [ "$PR_AUTHOR" = "$BOT" ]; then origin=agent; else origin=human; fi
           {
+            echo "# Origin (set by the pipeline from GitHub event data; trusted)"
+            echo "origin: ${origin}"
+            echo "author: ${PR_AUTHOR}"
+            echo "branch: ${HEAD_REF}"
+            echo
             cat "$RUNNER_TEMP/ticket.md"
             echo
             echo "# Changed files"
@@ -137,7 +148,7 @@ jobs:
           STRUCT: ${{ steps.agent.outputs.structured-file }}
           IS_ERROR: ${{ steps.agent.outputs.is-error }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
           verdict=$(jq -r '.verdict // empty' "$STRUCT" 2>/dev/null || true)
           [ "$IS_ERROR" = "true" ] && verdict=""
           [ -z "$verdict" ] && verdict=error
@@ -186,7 +197,7 @@ jobs:
           path: ${{ runner.temp }}/review
       - name: Post review and set the agent-review status
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
           body="$RUNNER_TEMP/review/review.md"
           [ -f "$body" ] || { echo "The reviewer agent did not complete." > "$body"; }
           gh pr review "$PR" --repo "$GITHUB_REPOSITORY" --comment --body-file "$body" || true
@@ -217,7 +228,7 @@ jobs:
           BOT: ${{ vars.FACTORY_BOT_LOGIN }}
           MAX_REVISIONS: ${{ vars.MAX_REVISIONS || '2' }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
           marker='<!-- factory:revision-request -->'
           done_count=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$TICKET/comments" \
             --jq "[.[] | select(.user.login == \"$BOT\" and (.body | startswith(\"$marker\")))] | length" | awk '{s+=$1} END {print s+0}')

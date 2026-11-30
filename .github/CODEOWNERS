@@ -1,9 +1,9 @@
 # People own the harness; agents own the product code. CI (harness integrity)
-# blocks agent branches from changing these paths. Replace the handle below
-# with your team members.
-/.github/          @dinescud
-/factory/          @dinescud
-/scripts/          @dinescud
-/CLAUDE.md         @dinescud
-/.gitleaks.toml    @dinescud
-/render.yaml       @dinescud
+# blocks agent branches from changing these paths.
+# Team: Deni Dinescu (@dinescud), Stef Vanessa (@stefvanessa).
+/.github/          @dinescud @stefvanessa
+/factory/          @dinescud @stefvanessa
+/scripts/          @dinescud @stefvanessa
+/CLAUDE.md         @dinescud @stefvanessa
+/.gitleaks.toml    @dinescud @stefvanessa
+/render.yaml       @dinescud @stefvanessa
