@@ -68,12 +68,12 @@ for login in "$@"; do
   echo "  required reviewer: $login ($id)"
 done
 gh api -X PUT "repos/$REPO/environments/production" --input - >/dev/null <<JSON
-{"wait_timer":0,"prevent_self_review":false,"reviewers":[${reviewers}],
+{"wait_timer":0,"prevent_self_review":false,"can_admins_bypass":false,"reviewers":[${reviewers}],
  "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
 JSON
 gh api -X POST "repos/$REPO/environments/production/deployment-branch-policies" \
   -f name=main -f type=branch >/dev/null 2>&1 || true
-echo "  only the main branch may deploy to production"
+echo "  only the main branch may deploy to production; admins cannot bypass the approval"
 
 say "Audit-log branch"
 if gh api "repos/$REPO/git/ref/heads/audit-log" >/dev/null 2>&1; then
