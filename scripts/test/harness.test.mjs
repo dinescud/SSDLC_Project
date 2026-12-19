@@ -101,11 +101,12 @@ test('pinned-dependency check rejects ranges and unpinned actions', () => {
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ dependencies: { a: '^1.0.0' } }));
   writeFileSync(join(dir, 'package-lock.json'), JSON.stringify(lock));
   mkdirSync(join(dir, '.github', 'workflows'), { recursive: true });
-  writeFileSync(join(dir, '.github', 'workflows', 'w.yml'), 'jobs:\n  j:\n    steps:\n      - uses: actions/checkout@v4\n');
+  writeFileSync(join(dir, '.github', 'workflows', 'w.yml'), 'jobs:\n  j:\n    services:\n      db:\n        image: postgres:17-alpine\n    steps:\n      - uses: actions/checkout@v4\n');
   const r = run('node', [join(ROOT, 'scripts/check-pinned-deps.mjs')], { cwd: dir });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /"\^1\.0\.0" is not an exact version/);
   assert.match(r.stderr, /actions\/checkout@v4" is not pinned to a commit SHA/);
+  assert.match(r.stderr, /container image "postgres:17-alpine" is not pinned to a sha256 digest/);
 });
 
 test('pinned-dependency check passes on this repository', () => {
