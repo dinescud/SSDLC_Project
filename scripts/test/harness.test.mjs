@@ -2,7 +2,7 @@
 // Run with `npm run test:harness` (part of `npm run check` and of CI).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -137,4 +137,34 @@ test('cost cap refuses to start once the month is spent', () => {
   assert.match(under.stdout, /spent \$4\.5000 of \$5.*up to \$0\.50/);
 
   assert.equal(budget('').status, 1, 'no cap set must refuse');
+});
+
+test('smoke check passes on a healthy app and catches a broken /rooms', async () => {
+  const { createServer } = await import('node:http');
+  const serve = (rooms) => new Promise((resolveServer) => {
+    const srv = createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/health') return res.end(JSON.stringify({ status: 'ok', version: 'x' }));
+      if (req.url === '/rooms') return res.end(JSON.stringify(rooms));
+      res.statusCode = 404; res.end('{}');
+    });
+    srv.listen(0, '127.0.0.1', () => resolveServer(srv));
+  });
+  const smoke = (srv) => new Promise((resolveRun) => {
+    const child = spawn('bash', [join(ROOT, 'scripts/smoke-check.sh'), `http://127.0.0.1:${srv.address().port}`, '1', '0']);
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.on('close', (status) => resolveRun({ status, out }));
+  });
+
+  const good = await serve([{ id: 'focus-pod', name: 'Focus Pod', capacity: 2, paid: false }]);
+  const ok = await smoke(good);
+  good.close();
+  assert.equal(ok.status, 0, ok.out);
+
+  const broken = await serve([{ id: 'focus-pod', name: 'Focus Pod' }]); // a planted bug: fields missing
+  const bad = await smoke(broken);
+  broken.close();
+  assert.equal(bad.status, 1);
+  assert.match(bad.out, /GET \/rooms returned 200 but not a non-empty array/);
 });

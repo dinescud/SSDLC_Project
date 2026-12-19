@@ -44,20 +44,19 @@ jobs:
           PRODUCTION_URL: ${{ vars.PRODUCTION_URL }}
         run: |
           set +e -uo pipefail   # GitHub runs steps with bash -e; these steps handle errors themselves
-          for _ in 1 2 3; do
-            code=$(curl -s -o "$RUNNER_TEMP/h.json" -w '%{http_code}' --max-time 15 "$PRODUCTION_URL/health")
-            [ "$code" = "200" ] && [ "$(jq -r .status "$RUNNER_TEMP/h.json" 2>/dev/null)" = "ok" ] && { echo "healthy"; exit 0; }
-            sleep 20
-          done
+          if report=$(scripts/smoke-check.sh "$PRODUCTION_URL" 8 30); then echo "$report"; exit 0; fi
+          echo "$report"
           {
             echo "title=Incident: production health check failing"
             echo "body<<EOF"
-            echo "The scheduled health check of \`$PRODUCTION_URL/health\` failed 3 times in a row (last HTTP status: $code)."
+            echo "The scheduled smoke check of \`$PRODUCTION_URL\` failed on every attempt for about 4 minutes:"
+            echo
+            echo "$report" | grep '^- '
             echo
             echo "## Acceptance criteria"
             echo "- [ ] Find the cause from the code and the last deployed changes."
             echo "- [ ] Add a test that fails before the fix and passes after."
-            echo "- [ ] \`GET /health\` returns 200 with \`{\"status\":\"ok\"}\` again after deploy."
+            echo "- [ ] \`GET /health\` and \`GET /rooms\` pass \`scripts/smoke-check.sh\` again after deploy."
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -139,7 +138,7 @@ jobs:
           open_one() {
             local title="$1" body="$2" labels="$3"
             [ -n "$title" ] || return 0
-            if gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json title -q '.[].title' | grep -qxF "$title"; then
+            if grep -qxF "$title" <<< "$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json title -q '.[].title')"; then
               echo "already open: $title"; return 0
             fi
             url=$(printf '%s\n\n---\nOpened by the watch workflow: %s\n' "$body" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -159,7 +158,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Checkout with one retry: a GitHub network blip must not lose an audit entry.
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+      - if: steps.checkout.outcome == 'failure'
+        run: sleep 30
+      - if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/audit
         with:
           agent: watcher
