@@ -11,16 +11,17 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: plan-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   plan:
     if: >-
       vars.FACTORY_ENABLED == 'true' &&
       github.event.label.name == 'wish' &&
       github.event.issue.state == 'open'
+    # Job-level so that other label events on the same issue (skipped runs) cannot
+    # cancel a pending planner run.
+    concurrency:
+      group: plan-${{ github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
