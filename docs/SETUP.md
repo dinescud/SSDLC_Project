@@ -114,6 +114,24 @@ Then delete the downloaded `.pem` file.
 3. **Kill switch.** `scripts/kill-switch.sh "drill"`, then `scripts/resume-factory.sh "drill over"`.
 4. **The first ticket.** Follow "M1 first ticket" in `docs/product/VISION.md`.
 
+## 8. Product phase: database, sessions and Stripe (about 20 minutes, before the first accounts wish)
+
+The agents build accounts, bookings and payments; they need three things only a person can create. Values go
+into **Render's Environment tab** (production only), never into GitHub or a file. Tests never use them: CI and the
+agent job have their own throwaway PostgreSQL.
+
+1. **Database (Neon, free, does not expire).** neon.tech → sign up with GitHub → **New project** `bookly`, region
+   *AWS Europe (Frankfurt)* → **Connection string** (pooled), it ends in `?sslmode=require`.
+   Render → `bookly` → **Environment** → add `DATABASE_URL` = that string.
+2. **Session secret.** On your computer: `openssl rand -hex 32`. Render → Environment → add `SESSION_SECRET`.
+3. **Stripe (test mode only, free).** dashboard.stripe.com → sign up → stay in **Test mode** →
+   **Developers → API keys** → *Secret key* (`sk_test_...`). Render → Environment → add `STRIPE_SECRET_KEY`.
+   The webhook secret (`whsec_...`) comes later: when the payments ticket is merged, add a webhook endpoint in
+   Stripe for the URL the agent's PR names, and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+
+In Render choose **Save only** (not "save and deploy"): the next approved deploy picks the values up. Record each
+step in the human log as `setup`.
+
 ## Where each setting lives (for the video)
 
 | Setting | Where |
@@ -123,4 +141,5 @@ Then delete the downloaded `.pem` file.
 | Read-only token | Repo → Settings → Actions → General → Workflow permissions |
 | App permissions | Settings → Developer settings → GitHub Apps → bookly-factory-bot → Permissions |
 | Variables / secrets | Repo → Settings → Secrets and variables → Actions |
+| Production app secrets | Render → bookly → Environment (`DATABASE_URL`, `SESSION_SECRET`, `STRIPE_*`) |
 | Usage limit | claude.ai → Settings → Usage (subscription), or Anthropic Console → Limits (API key) |
