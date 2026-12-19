@@ -39,6 +39,13 @@ Decisions: **D1** deploy to production · **D2** spend above the cap · **D3** d
 | 2026-12-19 11:31 | stefvanessa | Re-queued #6 (`agent:failed` -> `queued`) and closed false-alarm incident #5 as not planned | other | #6, #5 |
 | 2026-12-19 11:31-11:33 | (none) | The factory fixed #6 by itself: implementer PR #10 (exact `overrides` pin of `cross-spawn` 7.1.2), CI green, reviewer agent approved, auto-merge | (no human action) | #6 |
 | 2026-12-19 11:37 | stefvanessa | Approved the production deploy of the #6 fix ("Deploy the cross-spawn fix (#6)"); the smoke check passed for `/health` and `/rooms` | D1 | #6 |
+| 2026-12-19 12:37 | stefvanessa | Merged harness PR #11 (human log since M1; safer override procedure) after `ci` and `agent-review` were green: the first harness PR merged without an override | setup | |
+| 2026-12-19 13:39 | dinescud | Kill switch drill: opened drill ticket #12, ran `scripts/kill-switch.sh "M2 drill"`: `FACTORY_ENABLED=false`, all agents stopped in 22 s (logged by the script). Note: because of a dispatcher bug found afterwards (see below), no agent had started on #12 at that moment, so nothing needed cancelling. | kill | #12 |
+| 2026-12-19 13:41 | dinescud | Resumed the factory (`scripts/resume-factory.sh "drill over"`) and closed #12 as not planned | kill | #12 |
+| 2026-12-19 13:49 | dinescud | Closed false-alarm incident #5 as not planned | other | #5 |
+| 2026-12-19 14:07 | dinescud | Cost cap demo: lowered the monthly budget from $20 to $0.01 (`scripts/set-budget.sh`), below this month's spend | D2 | |
+| 2026-12-19 14:08-14:09 | (none) | Drill ticket #13: the implementer refused to start: "cost cap: spent $0.3450 of $0.01 … COST CAP REACHED: the agent will not start". No model call, no spend. | (no human action) | #13 |
+| 2026-12-19 14:10 | dinescud | Raised the monthly budget back from $0.01 to $20 (human decision "spend above the cap", logged by the script) and closed #13 as not planned | D2 | #13 |
+| 2026-12-19 | dinescud | Recorded the M2 demo video (M1 path, kill switch, cost cap, audit log) | other | |
+| 2026-12-19 | dinescud | Asked Claude to fix a harness bug found in the drill runs: when one ticket event started several dispatcher runs, a skipped run could cancel the real one (workflow-level concurrency), so a new ticket could wait until the next event. Fixed by job-level concurrency in the dispatcher and planner. | setup | |
 | | dinescud | Unticked "Allow administrators to bypass configured protection rules" on the `production` environment | setup | |
-| | dinescud | Kill switch drill (`scripts/kill-switch.sh`), stopped in __ s, then resumed | kill | |
-| | dinescud | Cost cap demo: set `MONTHLY_BUDGET_USD` to 0.01, an agent run refused to start, set it back to 20 | D2 (demo) | |

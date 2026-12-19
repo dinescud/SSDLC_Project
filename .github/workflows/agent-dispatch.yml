@@ -16,15 +16,17 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: dispatch
-  cancel-in-progress: false
-
 jobs:
   dispatch:
     if: >-
       vars.FACTORY_ENABLED == 'true' &&
       (github.event_name != 'issues' || github.event.action == 'closed' || contains(github.event.issue.labels.*.name, 'queued'))
+    # Job-level, not workflow-level: one ticket event fires several runs at once, and at
+    # workflow level a run whose job is skipped still took the slot and cancelled the
+    # pending real one (seen in the M2 drills). A skipped job never enters this group.
+    concurrency:
+      group: dispatch
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
