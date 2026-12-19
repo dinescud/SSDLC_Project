@@ -132,6 +132,21 @@ agent job have their own throwaway PostgreSQL.
 In Render choose **Save only** (not "save and deploy"): the next approved deploy picks the values up. Record each
 step in the human log as `setup`.
 
+## If you ever have to override the branch rules
+
+Normally you never need to: a person's harness PR is reviewed by the reviewer agent like any other, and merges
+when `ci` and `agent-review` are green. An override is only for a broken harness that cannot review its own fix.
+
+**Do not set `protect-main` to Disabled.** With no rules at all, every other open PR that has auto-merge switched
+on merges itself at once, unreviewed (this happened to PR #8 on 19 Dec). Instead:
+
+1. Settings → Rules → Rulesets → `protect-main` → **Bypass list → Add bypass → Repository admin** → Save.
+2. On the PR, tick **"Merge without waiting for requirements to be met (bypass rules)"** → merge.
+3. Remove the bypass entry again → Save.
+
+Only your own merge bypasses the rules; auto-merges keep waiting for their checks. Record it in the human log as
+`setup (override)`, with the reason.
+
 ## Where each setting lives (for the video)
 
 | Setting | Where |
